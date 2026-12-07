@@ -705,3 +705,13 @@ div[class*="spare-pieces-"] {
     cursor: progress;
     opacity: 0.85;
 }
+
+/* Last-move feedback on the play page: same rows as the analysis Best
+   Moves list, but the moves are already past, so they aren't clickable. */
+.feedback-move-list .engine-move-san {
+  cursor: default;
+}
+
+.feedback-move-list .engine-move-san:hover {
+  background: none;
+}

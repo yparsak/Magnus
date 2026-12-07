@@ -55,6 +55,10 @@ $(function () {
   // Same guard as analysis.chess.js uses, for the same reason.
   var engineRequestSeq = 0;
   var openingRequestSeq = 0;
+  var feedbackRequestSeq = 0;
+
+  var FEEDBACK_STORAGE_KEY = 'playFeedbackEnabled';
+  var feedbackEnabled = localStorage.getItem(FEEDBACK_STORAGE_KEY) !== 'false';
 
   var selectedSquare = null;
   var copyFenFeedbackTimer = null;
@@ -139,6 +143,7 @@ $(function () {
 
     board.orientation(userColor === 'w' ? 'white' : 'black');
     renderPlayerNames();
+    bindFeedbackToggle();
     rebuildFrom(gameState.moves || []);
 
     if (finished) {
@@ -185,6 +190,7 @@ $(function () {
     }
     renderMoveList();
     $('#fenInput').val(game.fen());
+    clearFeedback();
     refreshEvalGraph();
     refreshOpeningBook();
     updateControls();
@@ -448,6 +454,7 @@ $(function () {
 
     // Show the user's own move in the list straight away rather than after
     // the engine has finished thinking.
+    requestFeedback(tree.getCurrent().fen, played.san);
     moves.push(played);
     tree.addMove(tree.getCurrent(), played);
     renderMoveList();
@@ -615,6 +622,50 @@ $(function () {
       currentMove.eval = evalToPawns(evaluation);
       refreshEvalGraph();
     }
+    fillMissingEvals();
+  }
+
+  // The graph only draws up to the first unresolved point, and the panel
+  // above only evaluates the latest position -- so the user's own move (which
+  // is never "latest" once the engine has replied) and every move of a
+  // reloaded game would leave a hole that freezes the line. Walk the main
+  // line and evaluate whatever is still missing, one at a time so the engine
+  // isn't flooded. `fillingTree` guards against a rebuild swapping the tree
+  // out mid-walk.
+  var fillingTree = null;
+
+  function fillMissingEvals() {
+    if (fillingTree === tree) {
+      return;
+    }
+    fillingTree = tree;
+    var activeTree = tree;
+
+    function next() {
+      if (activeTree !== tree) {
+        return;
+      }
+      var node = activeTree.getMainLine().filter(function (candidate) {
+        return candidate.move.eval === null;
+      })[0];
+      if (!node) {
+        fillingTree = null;
+        return;
+      }
+      window.ApiClient.getEngineEval({ fen: node.fen }).then(function (evalResult) {
+        if (activeTree !== tree) {
+          return;
+        }
+        if (node.move.eval === null) {
+          node.move.eval = evalToPawns(evalResult.evaluation || { type: 'cp', value: 0 });
+        }
+        refreshEvalGraph();
+        next();
+      }).catch(function () {
+        fillingTree = null;
+      });
+    }
+    next();
   }
 
   // Score is already normalized to White's perspective server-side (see
@@ -634,6 +685,85 @@ $(function () {
       return evaluation.value < 0 ? -100 : 100;
     }
     return evaluation.value / 100;
+  }
+
+  // -- Last-move feedback -------------------------------------------------
+
+  function bindFeedbackToggle() {
+    var $toggle = $('#feedbackToggle').prop('checked', feedbackEnabled);
+    $toggle.on('change', function () {
+      feedbackEnabled = this.checked;
+      localStorage.setItem(FEEDBACK_STORAGE_KEY, feedbackEnabled);
+      if (!feedbackEnabled) {
+        clearFeedback();
+      }
+    });
+  }
+
+  function clearFeedback() {
+    feedbackRequestSeq++;
+    $('#feedbackPanel').removeClass('engine-panel-loading');
+    $('#feedbackSummary').text('');
+    $('#feedbackMoveList').empty();
+  }
+
+  function ordinal(n) {
+    var suffixes = { 1: 'st', 2: 'nd', 3: 'rd' };
+    var teen = n % 100 >= 11 && n % 100 <= 13;
+    return n + (teen ? 'th' : (suffixes[n % 10] || 'th'));
+  }
+
+  // Ranks the move just played against the engine's candidates for the
+  // position it was played from, and lists the ones that ranked above it.
+  // Skipped entirely while the toggle is off (no engine request is made).
+  function requestFeedback(fenBefore, playedSan) {
+    if (!feedbackEnabled) {
+      return;
+    }
+    var requestId = ++feedbackRequestSeq;
+    $('#feedbackPanel').addClass('engine-panel-loading');
+
+    window.ApiClient.getEngineBestMoves({ fen: fenBefore }).then(function (result) {
+      if (requestId !== feedbackRequestSeq) {
+        return;
+      }
+      renderFeedback(result.moves || [], playedSan);
+    }).catch(function () {
+      if (requestId !== feedbackRequestSeq) {
+        return;
+      }
+      $('#feedbackPanel').removeClass('engine-panel-loading');
+      $('#feedbackSummary').text('Engine unavailable');
+      $('#feedbackMoveList').empty();
+    });
+  }
+
+  function renderFeedback(candidates, playedSan) {
+    $('#feedbackPanel').removeClass('engine-panel-loading');
+    var $list = $('#feedbackMoveList').empty();
+    var $summary = $('#feedbackSummary');
+
+    var index = candidates.findIndex(function (entry) {
+      return entry.move === playedSan;
+    });
+
+    if (index === 0) {
+      $summary.text(playedSan + ' was the best move.');
+      return;
+    }
+
+    var better = index === -1 ? candidates : candidates.slice(0, index);
+    $summary.text(index === -1 ?
+      playedSan + ' was outside the engine\'s top ' + candidates.length + '. Better moves:' :
+      playedSan + ' was the ' + ordinal(index + 1) + ' best move. Better moves:');
+
+    better.forEach(function (entry, i) {
+      var $item = $('<li>', { class: 'engine-move-item' });
+      $item.append($('<span>', { class: 'engine-move-rank', text: (i + 1) + '.' }));
+      $item.append($('<span>', { class: 'engine-move-san', text: entry.move }));
+      $item.append($('<span>', { class: 'engine-move-score', text: formatEngineScore(entry.score) }));
+      $list.append($item);
+    });
   }
 
   function refreshEvalGraph() {

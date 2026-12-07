@@ -18,6 +18,19 @@
             <span id="engineEvalStatus" class="engine-eval-status"></span>
           </div>
         </div>
+        <!-- Empty until you've moved. Then lists the engine's moves that
+             beat yours -- read-only, since those moves are already past. -->
+        <div class="engine-panel" id="feedbackPanel">
+          <div class="engine-moves-header">
+            <h3 class="editor-group-title">Last Move Feedback</h3>
+            <label class="toggle-switch" title="Toggle last-move feedback">
+              <input type="checkbox" id="feedbackToggle">
+              <span class="toggle-switch-slider"></span>
+            </label>
+          </div>
+          <div id="feedbackSummary" class="engine-eval-status"></div>
+          <ol id="feedbackMoveList" class="engine-move-list feedback-move-list"></ol>
+        </div>
       </aside>
       <main class="center-column">
         <div class="board-wrap">
