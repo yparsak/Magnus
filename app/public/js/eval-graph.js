@@ -23,6 +23,7 @@
 
   var ZERO_LINE_COLOR = 'rgba(224, 224, 224, 0.25)';
   var LINE_COLOR = '#2c73b8';
+  var BRANCH_COLOR = '#2ea043';
   var LINE_WIDTH = 2;
   // Warm orange against the cool blue line/light zero-line so the current
   // position always pops, with a white outline to keep it crisp when it
@@ -37,6 +38,8 @@
   var cssWidth = 0;
   var cssHeight = 0;
   var lastPoints = [];
+  var lastBranchPoints = [];
+  var markerOnBranch = false;
   var currentPly = null;
 
   function init(canvasEl) {
@@ -66,8 +69,15 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function render(points, ply) {
+  // branchPoints (optional): the single side line currently being viewed, as
+  // an ordered {ply, eval} array whose first entry is the main-line point it
+  // forks from. Pass [] / omit when on the main line -- that clears it.
+  // onBranch: true when the current position lives on the branch, so the
+  // marker is placed there instead of on the main line.
+  function render(points, ply, branchPoints, onBranch) {
     lastPoints = points || [];
+    lastBranchPoints = branchPoints || [];
+    markerOnBranch = !!onBranch && lastBranchPoints.length > 0;
     currentPly = ply === undefined ? null : ply;
     draw();
   }
@@ -105,17 +115,27 @@
     drawZeroLine(centerY);
 
     var resolved = resolvedPrefix(lastPoints);
-    if (resolved.length < 2) {
+    var branchResolved = resolvedPrefix(lastBranchPoints);
+
+    // x is positioned by ply (not array index) so a branch lines up with the
+    // main-line point it forks from. The axis spans whichever line is longer.
+    var maxPly = Math.max(lastPoints.length - 1, lastBranchPoints.length ? lastBranchPoints[lastBranchPoints.length - 1].ply : 0);
+    var xStep = maxPly > 0 ? cssWidth / maxPly : 0;
+    var scales = verticalScales(resolved.concat(branchResolved));
+
+    strokeSeries(resolved, xStep, centerY, scales, LINE_COLOR);
+    strokeSeries(branchResolved, xStep, centerY, scales, BRANCH_COLOR);
+
+    drawCurrentMarker(markerOnBranch ? branchResolved : resolved, xStep, centerY, scales);
+  }
+
+  function strokeSeries(series, xStep, centerY, scales, color) {
+    if (series.length < 2) {
       return;
     }
-
-    var totalPoints = lastPoints.length;
-    var xStep = totalPoints > 1 ? cssWidth / (totalPoints - 1) : 0;
-    var scales = verticalScales(resolved);
-
     ctx.beginPath();
-    resolved.forEach(function (point, index) {
-      var x = xStep * index;
+    series.forEach(function (point, index) {
+      var x = xStep * point.ply;
       var y = yForEval(point.eval, centerY, scales);
       if (index === 0) {
         ctx.moveTo(x, y);
@@ -123,18 +143,16 @@
         ctx.lineTo(x, y);
       }
     });
-    ctx.strokeStyle = LINE_COLOR;
+    ctx.strokeStyle = color;
     ctx.lineWidth = LINE_WIDTH;
     ctx.lineJoin = 'round';
     ctx.stroke();
-
-    drawCurrentMarker(resolved, xStep, centerY, scales);
   }
 
   // Marker for whichever ply is currently being viewed, drawn on top of the
-  // line. Only drawn when that ply's eval is actually part of the resolved
-  // prefix -- if the current move's eval hasn't come back yet, there's no
-  // y-position to place it at.
+  // active line (main or branch). Only drawn when that ply's eval is actually
+  // part of the resolved prefix -- if the current move's eval hasn't come
+  // back yet, there's no y-position to place it at.
   function drawCurrentMarker(resolved, xStep, centerY, scales) {
     if (currentPly === null) {
       return;
@@ -150,7 +168,7 @@
       return;
     }
 
-    var x = xStep * index;
+    var x = xStep * resolved[index].ply;
     var y = yForEval(resolved[index].eval, centerY, scales);
 
     ctx.beginPath();

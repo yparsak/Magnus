@@ -1116,10 +1116,39 @@ $(function () {
     if (!window.EvalGraph) {
       return;
     }
-    var points = [{ ply: 0, eval: 0 }].concat(tree.getMainLine().map(function (node) {
-      return { ply: node.ply, eval: node.move.eval };
-    }));
-    window.EvalGraph.render(points, tree.getCurrent().ply);
+    var mainLine = tree.getMainLine();
+    var points = [{ ply: 0, eval: 0 }].concat(mainLine.map(evalPoint));
+
+    // At most one branch is ever shown: the side line containing the current
+    // node. Standing on the main line (including the fork node itself) shows
+    // none, which is what discards a branch once the user returns.
+    var branchPoints = [];
+    var onBranch = false;
+    var current = tree.getCurrent();
+    if (mainLine.indexOf(current) === -1 && current !== tree.getRoot()) {
+      // Walk up to the last main-line ancestor (the fork point)...
+      var fork = current;
+      while (fork.parent && mainLine.indexOf(fork) === -1) {
+        fork = fork.parent;
+      }
+      // ...then collect fork -> current, and keep following first children
+      // past current so stepping back inside the side line doesn't shorten it.
+      var chain = [];
+      for (var node = current; node !== fork; node = node.parent) {
+        chain.unshift(node);
+      }
+      for (var next = current.children[0]; next; next = next.children[0]) {
+        chain.push(next);
+      }
+      branchPoints = [fork === tree.getRoot() ? { ply: 0, eval: 0 } : evalPoint(fork)].concat(chain.map(evalPoint));
+      onBranch = true;
+    }
+
+    window.EvalGraph.render(points, current.ply, branchPoints, onBranch);
+  }
+
+  function evalPoint(node) {
+    return { ply: node.ply, eval: node.move.eval };
   }
 
   function renderEngineEval(evalResult) {
